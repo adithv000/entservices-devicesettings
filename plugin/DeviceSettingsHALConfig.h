@@ -80,6 +80,19 @@ namespace DeviceSettingsHAL {
         const VideoPortType videoPortType,
         std::vector<VideoPortResolution>& resolutions);
 
+#ifdef ENABLE_HDMIOUTPUT_AIDL
+    bool PopulateVideoPortConfigFromAIDL(
+        std::vector<VideoPortTypeConfig>& videoPortTypes,
+        std::vector<VideoPortPortConfig>& videoPorts);
+
+    bool PopulateVideoPortResolutionsFromAIDL(
+        const VideoPortType videoPortType,
+        std::vector<VideoPortResolution>& resolutions);
+
+    bool PopulateVideoDeviceConfigFromAIDL(
+        std::vector<VideoDeviceConfigInfo>& videoDeviceConfigs);
+#endif
+
     void DumpVideoPortConfig(
         const std::vector<VideoPortTypeConfig>& videoPortTypes,
         const std::vector<VideoPortPortConfig>& videoPorts,

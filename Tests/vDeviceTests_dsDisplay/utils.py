@@ -9,6 +9,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import tempfile
 import time
 from urllib.parse import urlsplit
 
@@ -199,6 +200,13 @@ APPROVED_VCOMPONENT_COMMANDS = (
     "hdmioutput_frame_rate_changed.yaml",
 )
 
+VCOMPONENT_PAYLOAD_DESCRIPTIONS = {
+    "hotplug_state": "Sends the hotplug event for HDMI output port.",
+    "edid_read": "Sends the EDID read event for HDMI output port.",
+    "hdcp_status": "Sends the HDCP status event for HDMI output port.",
+    "frame_rate_changed": "Sends the frame-rate-changed event for HDMI output port.",
+}
+
 
 def send_vcomponent_command(yaml_file_path):
     """Post only an approved configuration file, without rewriting its payload."""
@@ -214,6 +222,92 @@ def send_vcomponent_command(yaml_file_path):
     return _send_output(
         _output_curl() + ["--data-binary", f"@{path}", HDMIOUT_VCOMPONENT_API_URL]
     )
+
+
+def _yaml_payload_value(value, *, list_item=False):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "null"
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, int):
+        if list_item:
+            if not 0 <= value <= 255:
+                raise ValueError("integer list values must be bytes in the range 0..255")
+            return f"0x{value:02X}"
+        return str(value)
+    raise ValueError(f"unsupported YAML payload value: {type(value).__name__}")
+
+
+def _build_vcomponent_payload(command, params):
+    lines = [
+        "hdmioutput:",
+        f"  command: {command}",
+        f"  description: {VCOMPONENT_PAYLOAD_DESCRIPTIONS[command]}",
+        "  params:" if params else "  params: {}",
+    ]
+    for key, value in params.items():
+        if not isinstance(key, str) or not key.isidentifier():
+            raise ValueError(f"invalid HDMI Output parameter name: {key!r}")
+        if isinstance(value, list):
+            if not value:
+                rendered = "[]"
+            else:
+                items = [_yaml_payload_value(item, list_item=True) for item in value]
+                row_size = 4 if key == "data_hex_chunks" else 16
+                rows = [", ".join(items[offset:offset + row_size])
+                        for offset in range(0, len(items), row_size)]
+                rendered = "[" + ",\n            ".join(rows) + "]"
+        else:
+            rendered = _yaml_payload_value(value)
+        lines.append(f"    {key}: {rendered}")
+    return "\n".join(lines) + "\n"
+
+
+def send_vcomponent_payload(command, params):
+    """Post a generated YAML variant for one of the supported HDMI Output commands."""
+    if not isinstance(command, str) or command not in VCOMPONENT_PAYLOAD_DESCRIPTIONS:
+        detail = f"Unsupported HDMI Output command: {command!r}"
+        log_error(detail)
+        return 0, detail
+    if not isinstance(params, dict):
+        detail = "HDMI Output command params must be a mapping"
+        log_error(detail)
+        return 0, detail
+
+    try:
+        payload = _build_vcomponent_payload(command, params)
+    except ValueError as exc:
+        log_error(f"Invalid HDMI Output payload: {exc}")
+        return 0, str(exc)
+
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            suffix=".yaml",
+            prefix="hdmioutput_command_",
+            delete=False,
+            encoding="utf-8",
+        ) as temp_file:
+            temp_file.write(payload)
+            temp_file.flush()
+            temp_path = temp_file.name
+        log_info(f"Posting RAFT HDMI Output {command} to {HDMIOUT_VCOMPONENT_API_URL}: {payload}")
+        return _send_output(
+            _output_curl() + ["--data-binary", f"@{temp_path}", HDMIOUT_VCOMPONENT_API_URL]
+        )
+    except OSError as exc:
+        detail = f"Unable to prepare HDMI Output payload: {exc}"
+        log_error(detail)
+        return 0, detail
+    finally:
+        if temp_path is not None:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
 
 
 class _WebSocket:

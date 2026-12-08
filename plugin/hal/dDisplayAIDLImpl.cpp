@@ -416,8 +416,24 @@ void dDisplayAIDLImpl::DeInitialiseHAL()
 
 void dDisplayAIDLImpl::setAllCallbacks(const CallbackBundle& bundle)
 {
-    std::lock_guard<std::mutex> lock(_callbackLock);
-    _callbacks = bundle;
+    std::vector<int32_t> outputIds;
+    {
+        std::lock_guard<std::mutex> lock(_adminLock);
+        outputIds.reserve(_devices.size());
+        for (const auto& device : _devices) {
+            outputIds.push_back(device.id.value);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(_callbackLock);
+        _callbacks = bundle;
+    }
+    for (const int32_t outputId : outputIds) {
+        bool connected = false;
+        if (GetConnectedVideoDisplay(outputId, connected) == WPEFramework::Core::ERROR_NONE) {
+            NotifyHotPlug(outputId, connected);
+        }
+    }
 }
 
 void dDisplayAIDLImpl::getPersistenceValue()
@@ -448,7 +464,7 @@ uint32_t dDisplayAIDLImpl::GetDisplaySurroundMode(const int32_t videoPortHandle,
 uint32_t dDisplayAIDLImpl::GetDisplayEDID(const int32_t videoPortHandle, uint8_t edidBytes[], const uint16_t edidBytesLength)
 {
     return CopyEdidBytes(videoPortHandle, edidBytes, edidBytesLength);
-}
+[O}
 
 uint32_t dDisplayAIDLImpl::GetDisplayEdidBytes(const int32_t handle, uint8_t edIdBytes[], const uint16_t edidLength)
 {
@@ -474,6 +490,7 @@ uint32_t dDisplayAIDLImpl::CopyEdidBytes(const int32_t handle, uint8_t* edidByte
         DSLOG_ERR(" EDID length %zu exceeds buffer length %u", edid.size(), static_cast<unsigned>(edidBytesLength));
         return WPEFramework::Core::ERROR_GENERAL;
     }
+    std::memset(edidBytes, 0, edidBytesLength);
     std::memcpy(edidBytes, edid.data(), edid.size());
     return WPEFramework::Core::ERROR_NONE;
 }
@@ -531,7 +548,7 @@ uint32_t dDisplayAIDLImpl::GetDisplayEdid(const int32_t handle, DisplayEDID& edI
     if (!FindDevice(handle, device)) {
         return WPEFramework::Core::ERROR_UNAVAILABLE;
     }
-    std::vector<uint8_t> raw;
+[I    std::vector<uint8_t> raw;
     if (!GetEdid(handle, raw)) {
         DSLOG_ERR(" No EDID available for handle=%d", handle);
         return WPEFramework::Core::ERROR_UNAVAILABLE;
@@ -626,6 +643,9 @@ void dDisplayAIDLImpl::NotifyHotPlug(const int32_t handle, bool connected)
 void dDisplayAIDLImpl::OnHotPlugDetectStateChanged(const int32_t handle, bool connected)
 {
     DSLOG_INFO("outputId=%d, connected=%s", handle, connected ? "true" : "false");
+    _dsSyncHdmiStatus(DS_HDMI_TAG_HOTPLUP,
+        connected ? dsDISPLAY_EVENT_CONNECTED : dsDISPLAY_EVENT_DISCONNECTED);
+    NotifyHotPlug(handle, connected);
 }
 
 void dDisplayAIDLImpl::OnHDCPStatusChanged(const int32_t handle, HdmiOutput::HDCPStatus status, HdmiOutput::HDCPProtocolVersion version)
@@ -659,3 +679,4 @@ void dDisplayAIDLImpl::OnStateChanged(const int32_t handle, HdmiOutput::State ol
         NotifyHotPlug(handle, false);
     }
 }
+

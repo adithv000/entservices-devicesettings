@@ -14,7 +14,7 @@ from utils import (
     HDMIOUT_CMD_BASE, HDMIOUT_OUTPUT_PORT, JsonRpcEventListener, StimulusUnavailable,
     JSONRPC_REQUEST_TIMEOUT, VCOMPONENT_NO_HTTP_ACK,
     log_info, log_success, log_warning, send_curl_command,
-    send_vcomponent_command,
+    send_vcomponent_command, send_vcomponent_payload,
 )
 
 
@@ -110,8 +110,37 @@ def _post(yaml_name, verify_by_readback=False):
     return body
 
 
-def hotplug():
-    return _post("hdmioutput_hotplug_state.yaml", verify_by_readback=True)
+def _post_payload(command, params, verify_by_readback=False):
+    status, body = send_vcomponent_payload(
+        command, {"port": HDMIOUT_OUTPUT_PORT, **params},
+    )
+    log_warning(f"RAFT {command} acknowledgement: HTTP {status}: {body}")
+    if status == VCOMPONENT_NO_HTTP_ACK and verify_by_readback:
+        log_warning(
+            f"{command}: no HTTP acknowledgement; verifying the result through readback"
+        )
+        return body
+    if not 200 <= status < 300:
+        raise CaseFailure(f"RAFT HDMI Output {command} failed: HTTP {status}: {body}")
+    return body
+
+
+def hotplug(connected=True):
+    if connected:
+        return _post("hdmioutput_hotplug_state.yaml", verify_by_readback=True)
+    return _post_payload("hotplug_state", {"connected": False})
+
+
+def edid(data):
+    data = bytes(data)
+    body = _post_payload("edid_read", {"data": list(data)}, verify_by_readback=True)
+    expected = data.ljust(256, b"\x00") if len(data) <= 256 else UNKNOWN
+    wait_for_edid(expected)
+    return body
+
+
+def inject_fixture_edid(data):
+    return edid(data)
 
 
 def load_edid_configuration():
@@ -158,8 +187,12 @@ def send_edid_configuration():
     return expected
 
 
-def hdcp():
-    return _post("hdmioutput_hdcp_status.yaml")
+def hdcp(status=None, version=None):
+    if status is None and version is None:
+        return _post("hdmioutput_hdcp_status.yaml")
+    check(status is not None and version is not None,
+          "HDCP status and version must both be provided for a variant")
+    return _post_payload("hdcp_status", {"status": status, "version": version})
 
 
 def frame_rate_changed():

@@ -4,8 +4,9 @@ dsDisplay L3 vDevice Test Suite Framework
 This directory contains the dsDisplay L3 test framework. Its structure and
 per-test plugin lifecycle follow the HDMI-In vDeviceTests suite.
 
-The suite contains TCID01 through TCID10 for dsDisplay lifecycle, RAFT-backed
-sink connection and EDID, aspect ratio, repeater, HDCP, and AVI workflows.
+The suite contains TCID01 through TCID30 for dsDisplay lifecycle, RAFT-backed
+sink connection and EDID, aspect ratio, repeater, HDCP, AVI, event delivery,
+invalid-request handling, and EDID boundary/recovery workflows.
 Cases requiring AIDL trace or externally controlled GAME/VIDEO state report
 SKIPPED when that evidence is unavailable rather than claiming a false pass.
 
@@ -14,6 +15,7 @@ LAYOUT
 SuiteManager.py             Test discovery, lifecycle, execution, and summary
 DSDisplay_Curl.py           DisplaySettings JSON-RPC request builders
 DSDisplay_Helpers.py        Shared JSON-RPC response parsing
+DSDisplay_Fixtures.py       Deterministic EDID fixtures
 utils.py                    Transport, logging, timing, and plugin lifecycle
 Testcases/                  Test modules exposing run_test()
 vcomponent_configurations/ Supplied HDMI Output RAFT YAML commands
@@ -48,6 +50,14 @@ DSDISPLAY_EVENT_TIMEOUT        Event/readback timeout in seconds (default: 8)
 DSDISPLAY_EDID_TIMEOUT         EDID delivery/readback timeout (default: 20)
 DSDISPLAY_DEVICE_OPTIMIZE_STATE
                                Confirmed external mode for TCID08/09
+
+HDMI OUTPUT vCOMPONENT
+----------------------
+send_vcomponent_command posts only one of the four supplied YAML fixtures,
+unchanged. Use send_vcomponent_payload for a testcase-specific variant; it
+generates YAML for an approved HDMI Output command and posts it through the same
+RAFT endpoint without modifying the supplied fixtures. Integer arrays are
+encoded as hexadecimal bytes, and data_hex_chunks is emitted in short rows.
 
 ADDING TEST CASES
 -----------------
