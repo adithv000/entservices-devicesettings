@@ -20,7 +20,7 @@
  *
  * @dependencies
  *  - utils.py, AVInput_Curl.py, AVInput_Helpers.py, SuiteManager.py
- *  - vcomponent_configurations/commands/HDMIInput_Connection_Status.yaml
+ *  - vcomponent_configurations/hdmiin/commands/HDMIInput_Connection_Status.yaml
  *
  * @expected_result
  *  - onDevicesChanged and getInputDevices both report connected == injected

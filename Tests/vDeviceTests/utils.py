@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 # Base paths for HDMI Input vComponent YAML commands (scenario hooks).
 # Prefer testcase-local YAMLs, fallback to /etc paths, and allow env overrides.
 _BASE_DIR = Path(__file__).resolve().parent
-_LOCAL_HDMIIN_CMD_BASE = _BASE_DIR / "vcomponent_configurations" / "commands"
+_LOCAL_HDMIIN_CMD_BASE = _BASE_DIR / "vcomponent_configurations" / "hdmiin" / "commands"
 
 
 def _pick_existing_dir(primary, fallback):

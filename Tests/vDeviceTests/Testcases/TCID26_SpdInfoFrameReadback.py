@@ -24,9 +24,9 @@
  *
  * @dependencies
  *  - utils.py, AVInput_Curl.py, AVInput_Helpers.py, SuiteManager.py
- *  - vcomponent_configurations/commands/HDMIInput_Connection_Status.yaml
- *  - vcomponent_configurations/commands/HDMIInput_Signal_Status.yaml
- *  - vcomponent_configurations/commands/HDMIInput_SPDInfo_Frame.yaml
+ *  - vcomponent_configurations/hdmiin/commands/HDMIInput_Connection_Status.yaml
+ *  - vcomponent_configurations/hdmiin/commands/HDMIInput_Signal_Status.yaml
+ *  - vcomponent_configurations/hdmiin/commands/HDMIInput_SPDInfo_Frame.yaml
  *
  * @expected_result
  *  - getSPD returns a valid HDMISPD string after the injection and, when the

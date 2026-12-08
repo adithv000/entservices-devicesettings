@@ -1,313 +1,410 @@
 """
 /**
  * @file SuiteManager.py
- * @brief SuiteManager.py
+ * @brief Unified runner for the devicesettings L3 vDevice suites.
  *
  * @testcase SuiteManager
- * @details Orchestrates the AVInput (HDMI Input) L3 test suite by dynamically loading
- *          and executing test case modules, activating the org.rdk.DeviceSettings and
- *          org.rdk.AVInput plugins via
- *          JSON-RPC, and reporting per-test pass/fail results with summary statistics.
+ * @details Runs the hierarchy
+ *            devicesettings
+ *              |- hdmiin     (AV Input / HDMI IN, utils.py)
+ *              |- dsdisplay  (DisplaySettings, DSDisplay_Utils.py)
+ *              `- dshost     (DS Host, DSHost_Utils.py)
+ *          All test modules live in Testcases/. Each component keeps its own
+ *          support module and plugin lifecycle.
  *
  * @precondition
  *  - WPEFramework is running and reachable at the configured JSON-RPC endpoint.
- *  - The org.rdk.AVInput plugin is available for activation.
- *  - All test case modules listed in SUITES are present under the Testcases/ directory.
- *
- * @dependencies
- *  - utils.py
- *  - AVInput_Curl.py
- *  - AVInput_Helpers.py
- *  - Testcases/*.py
- *
- * @expected_result
- *  - All registered test cases are executed in order and results are logged.
+ *  - The plugins listed for each component are available for activation.
  *
  * @pass_criteria
- *  - Each test case module's run_test() returns True and is reported as PASSED.
+ *  - Each selected test case returns a passing result and is reported as PASSED.
  *
  * @failure_criteria
- *  - Any test case returns False, raises an exception, or the plugin fails to activate.
+ *  - Any selected test case fails, raises an exception, or a plugin fails to activate.
  */
 """
 
+import argparse
 import importlib
 import io
+import os
+from pathlib import Path
 import sys
 import time
-from pathlib import Path
-import os
-
-from utils import (
-    activate_plugin,
-    deactivate_plugin,
-    log_error,
-    log_info,
-    log_success,
-    WPEFRAMEWORK_JSONRPC_URL,
-)
+import traceback
 
 
 BASE_DIR = Path(__file__).resolve().parent
+TESTCASES_DIR = BASE_DIR / "Testcases"
+
 SUITES = {
     "devicesettings": {
-        "banner": "******************** L3 SUITE - RDK - AV INPUT (HDMI IN) **********************",
-        "module_dir": BASE_DIR / "Testcases",
-        "tests": [
-            # Functional API coverage
-            "TCID01_NumberOfInputs",
-            "TCID02_GetInputDevices",
-            "TCID03_StartStopInput",
-            "TCID04_EdidVersionRoundTrip",
-            "TCID05_ReadWriteEdid",
-            "TCID06_Edid2AllmSupport",
-            "TCID07_GameFeatureAllmStatus",
-            "TCID08_HdmiVersion",
-            "TCID09_SetVideoRectangle",
-            "TCID10_InvalidParameterHandling",
-            # Scenario / multi-step user journeys
-            "TCID11_PortEnumerationConsistency",
-            "TCID12_InputSwitchingLifecycle",
-            "TCID13_EdidProvisioningWorkflow",
-            "TCID14_GameModeProvisioning",
-            "TCID15_VrrProvisioning",
-            "TCID16_MultiPortIndependence",
-            "TCID17_PresentationWindowWorkflow",
-            "TCID18_SourceInspectionWorkflow",
-            "TCID19_AudioMixingWorkflow",
-            "TCID20_NegativeAndBoundaryHandling",
-            "TCID21_DisconnectedPortBehaviour",
-            "TCID22_AidlEventCoverage",
-            # vComponent YAML-driven state injection + JSON-RPC verification
-            "TCID23_ConnectionStatusUpdate",
-            "TCID24_VideoFormatChange",
-            "TCID25_VrrStatusUpdate",
-            "TCID26_SpdInfoFrameReadback",
-            "TCID27_StableSignalState",
-            "TCID28_NoSigToStableSignalTransition",
-            "TCID29_InvalidPortStartStopInput",
-            "TCID30_AviInfoFrameNotification",
-        ],
+        "components": {
+            "hdmiin": {
+                "label": "HDMI IN",
+                "banner": "******************** L3 SUITE - RDK - AV INPUT (HDMI IN) **********************",
+                "utils_module": "utils",
+                "timing_env_var": "AVINPUT_TIMING_ENABLED",
+                "prerequisite_callsigns": ["org.rdk.DeviceSettings"],
+                "plugin_callsigns": ["org.rdk.AVInput"],
+                "plugin_wait_seconds": 6,
+                "init_module": "Init_AVInput_Populate",
+                "inter_test_delay_seconds": 1,
+                # Legacy HDMI IN behaviour: any truthy return value counts as a pass.
+                "pass_if_truthy": True,
+                "tests": [
+                    # Functional API coverage
+                    "TCID01_NumberOfInputs",
+                    "TCID02_GetInputDevices",
+                    "TCID03_StartStopInput",
+                    "TCID04_EdidVersionRoundTrip",
+                    "TCID05_ReadWriteEdid",
+                    "TCID06_Edid2AllmSupport",
+                    "TCID07_GameFeatureAllmStatus",
+                    "TCID08_HdmiVersion",
+                    "TCID09_SetVideoRectangle",
+                    "TCID10_InvalidParameterHandling",
+                    # Scenario / multi-step user journeys
+                    "TCID11_PortEnumerationConsistency",
+                    "TCID12_InputSwitchingLifecycle",
+                    "TCID13_EdidProvisioningWorkflow",
+                    "TCID14_GameModeProvisioning",
+                    "TCID15_VrrProvisioning",
+                    "TCID16_MultiPortIndependence",
+                    "TCID17_PresentationWindowWorkflow",
+                    "TCID18_SourceInspectionWorkflow",
+                    "TCID19_AudioMixingWorkflow",
+                    "TCID20_NegativeAndBoundaryHandling",
+                    "TCID21_DisconnectedPortBehaviour",
+                    "TCID22_AidlEventCoverage",
+                    # vComponent YAML-driven state injection + JSON-RPC verification
+                    "TCID23_ConnectionStatusUpdate",
+                    "TCID24_VideoFormatChange",
+                    "TCID25_VrrStatusUpdate",
+                    "TCID26_SpdInfoFrameReadback",
+                    "TCID27_StableSignalState",
+                    "TCID28_NoSigToStableSignalTransition",
+                    "TCID29_InvalidPortStartStopInput",
+                    "TCID30_AviInfoFrameNotification",
+                ],
+            },
+            "dsdisplay": {
+                "label": "dsDisplay",
+                "banner": "******************** L3 SUITE - RDK - DS DISPLAY ********************",
+                "utils_module": "DSDisplay_Utils",
+                "timing_env_var": "DSDISPLAY_TIMING_ENABLED",
+                "prerequisite_callsigns": ["org.rdk.DeviceSettings"],
+                "plugin_callsigns": ["org.rdk.DisplaySettings"],
+                # None: use PLUGIN_INIT_WAIT from the component's utils module.
+                "plugin_wait_seconds": None,
+                "init_module": None,
+                "inter_test_delay_seconds": 0,
+                "pass_if_truthy": False,
+                "tests": [
+                    "TCID01_DisplayInitializationAndDiscovery",
+                    "TCID02_ConnectedSinkNotification",
+                    "TCID03_ReadSuppliedEdid",
+                    "TCID04_RepeatedEdidReadConsistency",
+                    "TCID05_ConnectedDeviceRepeaterQuery",
+                    "TCID06_DisplayAspectRatio",
+                    "TCID07_HdcpAuthenticatedCallback",
+                    "TCID08_GameModeAviConfiguration",
+                    "TCID09_VideoModeAviConfiguration",
+                    "TCID10_LifecycleTeardownAndReinitialization",
+                    "TCID11_DefaultDisplaySelection",
+                    "TCID12_EdidReplacementWorkflow",
+                    "TCID13_DisconnectedDisplayBehaviour",
+                    "TCID14_DelayedEdidArrival",
+                    "TCID15_MissingEdidTimeoutAndRecovery",
+                    "TCID16_EdidLengthBoundaries",
+                    "TCID17_InvalidEdidDataAndRecovery",
+                    "TCID18_GameVideoRoundTripWorkflow",
+                    "TCID19_UnchangedAviSettingsAvoidRedundantWrites",
+                    "TCID20_AidlEventCoverage",
+                    "TCID21_ConnectionStatusUpdate",
+                    "TCID22_StopStartPreservesCachedEdid",
+                    "TCID23_HdcpStatusUpdate",
+                    "TCID24_FrameRateChangedCallback",
+                    "TCID25_EventUnregisterAndReregister",
+                    "TCID26_InvalidVideoDisplayAndRecovery",
+                    "TCID27_IncorrectParameterTypes",
+                    "TCID28_RejectedRequestsDoNotEmitEvents",
+                    "TCID29_FailedAviSetterPreservesState",
+                    "TCID30_InvalidEventRegistration",
+                ],
+            },
+            "dshost": {
+                "label": "dsHost",
+                "banner": "******************** L3 SUITE - RDK - DS HOST **********************",
+                "utils_module": "DSHost_Utils",
+                "timing_env_var": "DSHOST_TIMING_ENABLED",
+                "prerequisite_callsigns": ["org.rdk.DeviceSettings"],
+                "plugin_callsigns": ["org.rdk.DisplaySettings"],
+                "plugin_wait_seconds": None,
+                "init_module": "Init_DSHost_Populate",
+                "inter_test_delay_seconds": 0,
+                "pass_if_truthy": False,
+                "tests": [
+                    "TCID01_HostInitializationAndReachability",
+                    "TCID02_STBHostEDIDNotificationRead",
+                    "TCID03_HostEDIDRepeatedReadConsistency",
+                    "TCID04_DeprecatedDeviceInfoHostEDIDParity",
+                    "TCID05_MS12ConfigType",
+                    "TCID06_DeinitializationAndReinitialization",
+                ],
+            },
+        },
     },
 }
 
-# Maps test suite names to their corresponding RDK plugin callsigns for activation.
-SUITE_PLUGIN_CALLSIGNS = {
-    "devicesettings": "org.rdk.AVInput",
-}
 
-SUITE_PREREQUISITE_CALLSIGNS = {
-    "devicesettings": ["org.rdk.DeviceSettings"],
-}
-
-SUITE_INIT_MODULES = {
-    "devicesettings": "Init_AVInput_Populate",
-}
-
-
-def normalize_suite_name(raw_name):
+def normalize_name(raw_name):
     return raw_name.strip().replace("_", "").replace("-", "").lower()
 
 
-def normalize_test_name(raw_name):
-    return raw_name.strip().replace("_", "").replace("-", "").lower()
+def find_name(candidates, requested, kind):
+    matches = [name for name in candidates if normalize_name(name) == normalize_name(requested)]
+    if not matches:
+        raise ValueError(f"Unknown {kind} '{requested}'. Available {kind}s: {list(candidates)}")
+    return matches[0]
 
 
-def resolve_selected_tests(suite_name, requested_tests):
+def select_components(suite_arg, component_arg):
+    components = SUITES["devicesettings"]["components"]
+    suite_key = normalize_name(suite_arg)
+    if suite_key == "devicesettings":
+        if component_arg is None:
+            return list(components.values())
+        return [components[find_name(list(components), component_arg, "component")]]
+    if component_arg is None and suite_key in {normalize_name(name) for name in components}:
+        return [components[find_name(list(components), suite_arg, "component")]]
+    raise ValueError(f"Unknown suite '{suite_arg}'. Available: devicesettings, {list(components)}")
+
+
+def component_utils(component):
+    return importlib.import_module(component["utils_module"])
+
+
+def resolve_selected_tests(component, requested_tests):
+    available = component["tests"]
     if not requested_tests:
-        return list(SUITES[suite_name]["tests"])
-
-    available_tests = SUITES[suite_name]["tests"]
-    resolved = []
-
-    for requested in requested_tests:
-        requested_norm = normalize_test_name(requested)
-        matches = [name for name in available_tests if normalize_test_name(name) == requested_norm]
-        if not matches:
-            raise ValueError(f"Unknown test '{requested}'. Available tests: {available_tests}")
-        resolved.extend(matches)
-
-    return resolved
+        return list(available)
+    return [find_name(available, requested, "test") for requested in requested_tests]
 
 
-def load_test_cases(suite_name, selected_tests=None):
-    suite_config = SUITES[suite_name]
-    module_dir = str(suite_config["module_dir"])
+def load_test_cases(component, selected_tests):
+    if str(TESTCASES_DIR) not in sys.path:
+        sys.path.insert(0, str(TESTCASES_DIR))
 
-    if module_dir not in sys.path:
-        sys.path.insert(0, module_dir)
-
-    test_cases = []
-    for module_name in resolve_selected_tests(suite_name, selected_tests):
+    cases = []
+    for module_name in resolve_selected_tests(component, selected_tests):
         module = importlib.import_module(module_name)
-        run_fn = getattr(module, "run_test", None)
-        if not callable(run_fn):
-            module_file = getattr(module, "__file__", "<unknown>")
-            exported = [name for name in dir(module) if not name.startswith("__")]
+        run_test = getattr(module, "run_test", None)
+        if not callable(run_test):
             raise AttributeError(
-                f"Module '{module_name}' from '{module_file}' does not expose callable run_test(). "
-                f"Exported names: {exported}"
+                f"{getattr(module, '__file__', module_name)} does not expose callable run_test()"
             )
-        test_cases.append((module_name, run_fn))
+        cases.append((
+            module_name,
+            run_test,
+            getattr(module, "SETUP_REQUIRED", True) is True,
+            list(getattr(module, "ADDITIONAL_CALLSIGNS", [])),
+        ))
+    return cases
 
-    return suite_config["banner"], test_cases
 
-
-def run_suite_init(suite_name):
-    module_name = SUITE_INIT_MODULES.get(suite_name)
+def run_component_init(utils, component):
+    module_name = component["init_module"]
     if not module_name:
         return True
 
-    if BASE_DIR.as_posix() not in sys.path:
-        sys.path.insert(0, str(BASE_DIR))
-
+    utils.log_info(f"Running suite initialization: {module_name}.run_test()")
     try:
         module = importlib.import_module(module_name)
-    except Exception as exc:
-        log_error(f"Init module import failed: {module_name} ({exc})")
+        run_test = getattr(module, "run_test", None)
+        if not callable(run_test):
+            utils.log_error(f"Init module missing run_test(): {module_name}")
+            return False
+        initialized = bool(run_test())
+    except Exception:
+        utils.log_error(f"Suite initialization failed:\n{traceback.format_exc()}")
         return False
 
-    run_fn = getattr(module, "run_test", None)
-    if not callable(run_fn):
-        log_error(f"Init module missing run_test(): {module_name}")
-        return False
-
-    log_info(f"Running suite initialization: {module_name}.run_test()")
-    try:
-        ok = bool(run_fn())
-    except Exception as exc:
-        log_error(f"Suite initialization threw exception: {exc}")
-        return False
-
-    if ok:
-        log_success("Suite initialization completed successfully")
+    if initialized:
+        utils.log_success("Suite initialization completed successfully")
     else:
-        log_error("Suite initialization failed")
-    return ok
+        utils.log_error("Suite initialization failed")
+    return initialized
 
 
-def activate_test_plugins(suite_name):
-    callsigns = list(SUITE_PREREQUISITE_CALLSIGNS.get(suite_name, []))
-    plugin_callsign = SUITE_PLUGIN_CALLSIGNS.get(suite_name)
-    if plugin_callsign:
-        callsigns.append(plugin_callsign)
+def activate_component_plugins(utils, component, additional_callsigns):
+    callsigns = list(component["prerequisite_callsigns"]) + list(component["plugin_callsigns"])
+    callsigns += [name for name in additional_callsigns if name not in callsigns]
+    wait_seconds = component["plugin_wait_seconds"]
+    if wait_seconds is None:
+        wait_seconds = utils.PLUGIN_INIT_WAIT
 
     activated = []
     for callsign in callsigns:
-        log_info(
-            f"Auto-activating plugin '{callsign}' "
-            f"via curl JSON-RPC at {WPEFRAMEWORK_JSONRPC_URL}"
-        )
-        if not activate_plugin(callsign):
-            log_error(f"Plugin activation failed: {callsign}")
+        utils.log_info(f"Auto-activating '{callsign}' at {utils.WPEFRAMEWORK_JSONRPC_URL}")
+        if not utils.activate_plugin(callsign):
+            utils.log_error(f"Plugin activation failed: {callsign}")
             return False, activated
         activated.append(callsign)
-        log_success(f"Plugin activated: {callsign}")
-        log_info("Waiting 6s for plugin to fully initialise...")
-        time.sleep(6)
-
+        utils.log_success(f"Plugin activated: {callsign}")
+        time.sleep(wait_seconds)
     return True, activated
 
 
-def deactivate_test_plugins(callsigns):
+def deactivate_component_plugins(utils, callsigns):
     success = True
     for callsign in reversed(callsigns):
-        log_info(f"Auto-deactivating plugin '{callsign}'")
-        if deactivate_plugin(callsign):
-            log_success(f"Plugin deactivated: {callsign}")
+        utils.log_info(f"Auto-deactivating '{callsign}'")
+        if utils.deactivate_plugin(callsign):
+            utils.log_success(f"Plugin deactivated: {callsign}")
         else:
-            log_error(f"Plugin deactivation failed: {callsign}")
+            utils.log_error(f"Plugin deactivation failed: {callsign}")
             success = False
     return success
 
 
-def run_suite(suite_name, selected_tests=None):
-    banner, test_cases = load_test_cases(suite_name, selected_tests)
-    print(banner)
+def run_component(component, selected_tests, auto_activate):
+    utils = component_utils(component)
+    cases = load_test_cases(component, selected_tests)
+    print(component["banner"])
+    utils.log_info(f"Auto plugin activation: {'enabled' if auto_activate else 'disabled'}")
+    utils.log_info(f"Selected tests: {len(cases)}")
 
-    auto_activate = os.environ.get("AUTO_ACTIVATE_PLUGINS", "1").lower() not in ("0", "false", "no")
-
-    passed = 0
-    failed = 0
+    skipped_value = getattr(utils, "SKIPPED", None)
+    passed = failed = skipped = 0
     failed_cases = []
-    original_stdout = sys.stdout
+    skipped_cases = []
 
-    for tc_name, tc_fn in test_cases:
-        log_info(f"\n{'='*60}")
-        log_info(f"Running: {tc_name}")
-        log_info(f"{'='*60}")
+    for case_name, run_test, setup_required, additional_callsigns in cases:
+        utils.log_info(f"\n{'=' * 60}\nRunning: {case_name}\n{'=' * 60}")
         captured = io.StringIO()
+        original_stdout = sys.stdout
         sys.stdout = captured
-        activated_callsigns = []
+        activated = []
+        result = False
         try:
-            plugins_ready = True
-            if auto_activate:
-                plugins_ready, activated_callsigns = activate_test_plugins(suite_name)
-
-            if not plugins_ready:
-                log_error("Testcase setup failed because plugin activation did not complete.")
-                result = False
-            elif not run_suite_init(suite_name):
-                log_error("Testcase setup failed because initialization did not complete.")
-                result = False
+            if not setup_required:
+                result = run_test()
             else:
-                result = tc_fn()
-        except Exception as exc:
-            result = False
-            print(f"EXCEPTION in {tc_name}: {exc}")
+                ready = True
+                if auto_activate:
+                    ready, activated = activate_component_plugins(
+                        utils, component, additional_callsigns
+                    )
+                if not ready:
+                    utils.log_error("Test setup failed because plugin activation did not complete")
+                elif not run_component_init(utils, component):
+                    utils.log_error("Test setup failed because initialization did not complete")
+                else:
+                    result = run_test()
+        except Exception:
+            utils.log_error(f"EXCEPTION in {case_name}:\n{traceback.format_exc()}")
         finally:
-            if auto_activate and not deactivate_test_plugins(activated_callsigns):
-                result = False
-            sys.stdout = original_stdout
+            try:
+                if activated and not deactivate_component_plugins(utils, activated):
+                    result = False
+            finally:
+                sys.stdout = original_stdout
 
-        output = captured.getvalue()
-        print(output, end="")
-
-        if result:
+        print(captured.getvalue(), end="")
+        if skipped_value is not None and result == skipped_value:
+            skipped += 1
+            skipped_cases.append(case_name)
+            utils.log_warning(f"[SKIP] {case_name}")
+        elif (result if component["pass_if_truthy"] else result is True):
             passed += 1
-            log_success(f"[PASS] {tc_name}")
+            utils.log_success(f"[PASS] {case_name}")
         else:
             failed += 1
-            failed_cases.append(tc_name)
-            log_error(f"[FAIL] {tc_name}")
+            failed_cases.append(case_name)
+            utils.log_error(f"[FAIL] {case_name}")
 
-        time.sleep(1)
+        if component["inter_test_delay_seconds"]:
+            time.sleep(component["inter_test_delay_seconds"])
 
-    log_info(f"\n{'='*60}")
-    log_info(f"Suite Summary: {passed} passed, {failed} failed")
+    utils.log_info(f"\n{'=' * 60}")
+    utils.log_info(f"Suite Summary: {passed} passed, {failed} failed, {skipped} skipped")
+    if skipped_cases:
+        utils.log_warning(f"Skipped cases: {skipped_cases}")
     if failed_cases:
-        log_error(f"Failed cases: {failed_cases}")
-    log_info(f"{'='*60}")
+        utils.log_error(f"Failed cases: {failed_cases}")
+    utils.log_info(f"{'=' * 60}")
     return failed == 0
 
 
-if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser(description="Run AVInput (HDMI Input) L3 test suites")
-    parser.add_argument("suite", help=f"Test suite name. Available: {list(SUITES.keys())}")
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Run the devicesettings L3 suites: hdmiin, dsdisplay, dshost"
+    )
+    parser.add_argument(
+        "suite",
+        nargs="?",
+        default="devicesettings",
+        help="devicesettings, or a component name (hdmiin, dsdisplay, dshost)",
+    )
+    parser.add_argument(
+        "component",
+        nargs="?",
+        help="Optional component when suite is devicesettings",
+    )
     parser.add_argument("-t", "--timing", action="store_true", help="Enable timing output for passed test cases")
     parser.add_argument(
         "--test",
         dest="tests",
         action="append",
-        help="Run only the named testcase module. Repeat to run multiple specific tests.",
+        help="Run or list a testcase; requires a single component",
     )
-
-    args = parser.parse_args()
-
-    if args.timing:
-        os.environ["AVINPUT_TIMING_ENABLED"] = "1"
-
-    suite_arg = normalize_suite_name(args.suite)
-    matching = [k for k in SUITES if normalize_suite_name(k) == suite_arg]
-    if not matching:
-        log_error(f"Unknown suite '{args.suite}'. Available: {list(SUITES.keys())}")
-        sys.exit(1)
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="List registered tests without running them",
+    )
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return 0 if exc.code == 0 else 1
 
     try:
-        ok = run_suite(matching[0], args.tests)
-    except (ValueError, AttributeError) as exc:
-        log_error(str(exc))
-        sys.exit(1)
-    sys.exit(0 if ok else 1)
+        selected = select_components(args.suite, args.component)
+        if args.tests and len(selected) > 1:
+            raise ValueError("--test requires a single component (hdmiin, dsdisplay, or dshost)")
+
+        if args.list:
+            for component in selected:
+                for test_name in resolve_selected_tests(component, args.tests):
+                    print(test_name)
+            return 0
+
+        # Timing env vars are read when each component's utils module is imported,
+        # which happens inside run_component(), so setting them here is early enough.
+        if args.timing:
+            for component in selected:
+                os.environ[component["timing_env_var"]] = "1"
+
+        auto_activate = os.environ.get("AUTO_ACTIVATE_PLUGINS", "1").lower() not in (
+            "0",
+            "false",
+            "no",
+        )
+        results = []
+        for component in selected:
+            print(f"\n=== devicesettings > {component['label']} ===", flush=True)
+            results.append((component["label"], run_component(component, args.tests, auto_activate)))
+    except (AttributeError, ImportError, OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    failed_components = [label for label, ok in results if not ok]
+    if failed_components:
+        print(f"ERROR: Failed components: {failed_components}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
